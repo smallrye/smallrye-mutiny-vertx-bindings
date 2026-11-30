@@ -10,7 +10,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import org.testcontainers.redpanda.RedpandaContainer;
+import org.testcontainers.kafka.KafkaContainer;
 
 import io.smallrye.mutiny.Uni;
 import io.vertx.mutiny.core.Vertx;
@@ -21,7 +21,7 @@ import io.vertx.mutiny.kafka.client.producer.KafkaProducerRecord;
 
 class KafkaClientTest {
 
-    static RedpandaContainer container = new RedpandaContainer("redpandadata/redpanda:v24.3.1");
+    static KafkaContainer container = new KafkaContainer("apache/kafka-native:3.8.0");
 
     static Vertx vertx;
 
