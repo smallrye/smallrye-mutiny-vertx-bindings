@@ -1,6 +1,5 @@
 package io.smallrye.mutiny.vertx.apigenerator.analysis;
 
-import java.util.ArrayList;
 import java.util.stream.Collectors;
 
 import com.github.javaparser.ast.type.Type;
@@ -9,9 +8,10 @@ import com.palantir.javapoet.CodeBlock;
 import com.palantir.javapoet.TypeName;
 
 import io.smallrye.mutiny.vertx.ReadStreamSubscriber;
-import io.smallrye.mutiny.vertx.apigenerator.shims.DelegateShimModule;
+import io.smallrye.mutiny.vertx.apigenerator.collection.VertxGenMethod;
 import io.smallrye.mutiny.vertx.apigenerator.types.JavaType;
 import io.smallrye.mutiny.vertx.apigenerator.types.ResolvedTypeDescriber;
+import io.smallrye.mutiny.vertx.apigenerator.utils.TypeArgHelper;
 import io.smallrye.mutiny.vertx.apigenerator.utils.TypeUtils;
 
 public record ShimMethodParameter(String name, Type shimType, ResolvedType originalType, boolean nullable) {
@@ -24,14 +24,14 @@ public record ShimMethodParameter(String name, Type shimType, ResolvedType origi
     public static final TypeName DELEGATING_HANDLER_TYPE_NAME = JavaType.of(DELEGATING_HANDLER).toTypeName();
     public static final TypeName UNI_HELPER_TYPE_NAME = JavaType.of(UNI_HELPER).toTypeName();
 
-    public CodeBlock toBareVariableDeclaration(String varname, ShimClass shim) {
+    public CodeBlock toBareVariableDeclaration(String varname, ShimClass shim, VertxGenMethod method) {
 
         if (TypeUtils.isHandlerOfPromise(originalType)) {
             return handleParameterOfTypeHandlerOfPromise(varname);
         }
 
         if (TypeUtils.isHandler(originalType)) {
-            return handleParameterOfTypeHandler(shim, varname);
+            return handleParameterOfTypeHandler(shim, method, varname);
         }
 
         if (TypeUtils.isList(originalType)) {
@@ -446,7 +446,7 @@ public record ShimMethodParameter(String name, Type shimType, ResolvedType origi
         return builder.build();
     }
 
-    private CodeBlock handleParameterOfTypeHandler(ShimClass shim, String varname) {
+    private CodeBlock handleParameterOfTypeHandler(ShimClass shim, VertxGenMethod method, String varname) {
         var builder = CodeBlock.builder();
         // We need a handler, we need to check if the received items are Vert.x gen or not, we also need to check for Void (as we would receive a Runnable and not a Consumer)
         ResolvedType type = TypeUtils.getFirstParameterizedType(originalType);
@@ -498,30 +498,19 @@ public record ShimMethodParameter(String name, Type shimType, ResolvedType origi
                     String firstElem = String.format("io.smallrye.mutiny.vertx.MutinyHelper.convertConsumer(%s)",
                             name);
 
-                    var typeParameters = type.asReferenceType().typeParametersValues();
-                    String typeParameter = null;
-                    var typeParametersToWrite = new ArrayList<String>();
-                    for (ResolvedType parameter : typeParameters) {
-                        var typeField = shim.getFields().stream()
-                                .filter(field -> field instanceof DelegateShimModule.TypeVarField &&
-                                        field.getType().asClassOrInterfaceType().getTypeArguments().get().get(0)
-                                                .asClassOrInterfaceType().getName().toString().equals(parameter.describe()))
-                                .map(ShimField::getName).toList();
-                        if (typeField.isEmpty()) {
-                            typeParametersToWrite.add("__TYPE_ARG");
-                        } else {
-                            typeParametersToWrite.add(typeField.get(0));
-                        }
+                    TypeName handlerTypeName = JavaType.of(ResolvedTypeDescriber.describeResolvedType(originalType))
+                            .toTypeName();
+                    String bareTypeName = type.asReferenceType().getQualifiedName();
+                    if (TypeUtils.isParameterizedType(type)) {
+                        builder.addStatement(
+                                "$T $L = io.smallrye.mutiny.vertx.MutinyHelper.convertHandler($L, event -> $T.newInstance(($L)event, $L))",
+                                handlerTypeName, varname, firstElem, shimClassTypeName, bareTypeName,
+                                TypeArgHelper.typeArgsOf(shim, method, type));
+                    } else {
+                        builder.addStatement(
+                                "$T $L = io.smallrye.mutiny.vertx.MutinyHelper.convertHandler($L, event -> $T.newInstance(($L)event))",
+                                handlerTypeName, varname, firstElem, shimClassTypeName, bareTypeName);
                     }
-                    builder.addStatement(
-                            "$T $L = io.smallrye.mutiny.vertx.MutinyHelper.convertHandler($L, event -> $T.newInstance(($L)event $L))",
-                            JavaType.of(ResolvedTypeDescriber.describeResolvedType(originalType)).toTypeName(),
-                            varname,
-                            firstElem,
-                            shimClassTypeName,
-                            type.asReferenceType().getQualifiedName(),
-                            typeParametersToWrite.isEmpty() ? ""
-                                    : String.format(", %s", String.join(",", typeParametersToWrite)));
                 } else {
                     builder.addStatement("$T $L = new $T<>(new $T<>($L), item -> new $T(item))",
                             JavaType.of(ResolvedTypeDescriber.describeResolvedType(originalType)).toTypeName(),

@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 
 import io.smallrye.mutiny.Uni;
 import io.smallrye.mutiny.tuples.Tuple2;
+import io.vertx.mutiny.pgclient.PgBuilder;
 import io.vertx.mutiny.sqlclient.Pool;
 import io.vertx.mutiny.sqlclient.Row;
 import io.vertx.mutiny.sqlclient.RowSet;
@@ -27,6 +28,28 @@ public class PostGreSQLClientTest extends PGTestBase {
         var join = client.query("SELECT 1").executeAndAwait();
         assertThat(join).isNotNull();
         assertThat(join.size()).isEqualTo(1);
+    }
+
+    @Test
+    public void testPoolBuilder() {
+        PgConnectOptions options = new PgConnectOptions()
+                .setPort(container.getMappedPort(5432))
+                .setHost(container.getContainerIpAddress())
+                .setDatabase(container.getDatabaseName())
+                .setUser(container.getUsername())
+                .setPassword(container.getPassword());
+
+        Pool pool = PgBuilder.pool()
+                .with(new PoolOptions().setMaxSize(5))
+                .connectingTo(options)
+                .using(vertx)
+                .build();
+        try {
+            RowSet<Row> rows = pool.query("SELECT 1").executeAndAwait();
+            assertThat(rows.iterator().next().getInteger(0)).isEqualTo(1);
+        } finally {
+            pool.closeAndAwait();
+        }
     }
 
     @Test
