@@ -4,6 +4,7 @@ import static io.smallrye.mutiny.vertx.apigenerator.utils.JavadocHelper.amendJav
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
@@ -23,6 +24,7 @@ import io.smallrye.mutiny.vertx.apigenerator.types.JavaType;
 import io.smallrye.mutiny.vertx.apigenerator.types.ResolvedTypeDescriber;
 import io.smallrye.mutiny.vertx.apigenerator.types.TypeDescriber;
 import io.smallrye.mutiny.vertx.apigenerator.utils.JavadocHelper;
+import io.smallrye.mutiny.vertx.apigenerator.utils.TypeArgHelper;
 import io.smallrye.mutiny.vertx.apigenerator.utils.TypeUtils;
 
 /**
@@ -122,7 +124,7 @@ public class PlainMethodShimModule implements ShimModule {
             addGeneratedBy(code);
             // For each parameter, we need to convert it to the bare shimType if needed.
             for (var parameter : getParameters()) {
-                code.add(parameter.toBareVariableDeclaration("_" + parameter.name(), shim));
+                code.add(parameter.toBareVariableDeclaration("_" + parameter.name(), shim, getOriginalMethod()));
             }
 
             // Invoke the method
@@ -143,7 +145,7 @@ public class PlainMethodShimModule implements ShimModule {
             if (isFluent()) {
                 code.addStatement("return this");
             } else {
-                if (!isStatic() && originalReturnType.isReferenceType()
+                if (originalReturnType.isReferenceType()
                         && !originalReturnType.asReferenceType().typeParametersMap().isEmpty()) {
                     // Step 1 - Create a TypeArgs instance for every type parameter of the returned type.
                     NodeList<Type> types = getReturnType().asClassOrInterfaceType().getTypeArguments().orElse(new NodeList<>());
@@ -151,114 +153,11 @@ public class PlainMethodShimModule implements ShimModule {
                     int tp_index = 0;
                     List<String> localTypeVars = new ArrayList<>();
                     for (Type type : types) {
-                        // Check if the given type is Vert.x Gen or not
                         TypeName tn = JavaType.of(TypeArg.class.getName() + "<" + TypeDescriber.safeDescribeType(type) + ">")
                                 .toTypeName();
-                        if (shim.isVertxGen(listOfOriginalTypeParameters.get(tp_index))) {
-                            VertxGenClass gen = shim.getVertxGen(listOfOriginalTypeParameters.get(tp_index));
-                            // We need 2 functions:
-                            // - wrap (from the bare type to the shim type)
-                            // - unwrap (from the shim type to the bare type)
-
-                            // The newInstance method does not have a type arg parameter if the type is not a parameterized type.
-                            boolean isParameterized = TypeUtils.isParameterizedType(listOfOriginalTypeParameters.get(tp_index));
-                            if (isParameterized) {
-                                List<ResolvedType> parameters = TypeUtils
-                                        .getTypeParameters(listOfOriginalTypeParameters.get(tp_index));
-                                NodeList<Type> mutinifiedParameters = type.asClassOrInterfaceType()
-                                        .getTypeArguments().orElse(new NodeList<>());
-                                int numberOfTypeArgs = parameters.size();
-                                StringBuilder p = new StringBuilder();
-                                for (int i = 0; i < numberOfTypeArgs; i++) {
-                                    // Two cases :
-                                    // - (i) the actual type var are available as TypeVarField
-                                    //       (it is the case if the class itself is parameterized, they are part of the constructor)
-                                    // - (ii) they are not available as TypeVarField, we must build them
-                                    if (shim.getFields().stream()
-                                            .anyMatch(el -> el instanceof DelegateShimModule.TypeVarField)) {
-                                        if (p.isEmpty()) {
-                                            p = new StringBuilder("__typeArg_" + i);
-                                        } else {
-                                            p.append(", __typeArg_").append(i);
-                                        }
-                                    } else {
-                                        var tn2 = JavaType
-                                                .of(TypeArg.class.getName() + "<"
-                                                        + TypeDescriber.safeDescribeType(mutinifiedParameters.get(i)) + ">")
-                                                .toTypeName();
-                                        if (mutinifiedParameters.isEmpty())
-                                            throw new RuntimeException(String.format("Can't cast the type %s in %s",
-                                                    parameters.get(i), shim.getFullyQualifiedName()));
-                                        var declaration = String.format("""
-                                                        new %s(
-                                                        o2 -> %s.newInstance((%s)o2),
-                                                        o2 -> o2.getDelegate()
-                                                )
-                                                """, tn2, mutinifiedParameters.get(i), parameters.get(i)
-                                                .asReferenceType().getQualifiedName());
-                                        if (p.isEmpty()) {
-                                            p = new StringBuilder(declaration);
-                                        } else {
-                                            p.append(declaration);
-                                        }
-                                    }
-                                }
-                                code.addStatement("""
-                                        $T __arg_$L = new $T(
-                                            o -> $T.newInstance(($T)o, $L),
-                                            o -> o.getDelegate()
-                                        )
-                                        """,
-                                        tn, // Type of the local variable
-                                        tp_index,
-                                        tn, // Constructor type
-                                        JavaType.of(gen.getShimClassName()).toTypeName(), // Shim type (erased)
-                                        JavaType.of(
-                                                listOfOriginalTypeParameters.get(tp_index).asReferenceType().getQualifiedName())
-                                                .toTypeName(), // Cast type (bare and erased)
-                                        p);
-                            } else {
-                                code.addStatement("""
-                                        $T __arg_$L = new $T(
-                                            o -> $T.newInstance(($T)o),
-                                            o -> o.getDelegate()
-                                        )
-                                        """,
-                                        tn, // Type of the local variable
-                                        tp_index,
-                                        tn, // Constructor type
-                                        JavaType.of(gen.getShimClassName()).toTypeName(), // Shim type (erased)
-                                        JavaType.of(
-                                                listOfOriginalTypeParameters.get(tp_index).asReferenceType().getQualifiedName())
-                                                .toTypeName() // Cast type (bare and erased)
-                                );
-                            }
-
-                        } else {
-                            if (TypeUtils.isGenericTypeParameter(type) && shim.getFields().stream()
-                                    .anyMatch(el -> el instanceof DelegateShimModule.TypeVarField)) {
-                                var argTypes = shim.getFields().stream()
-                                        .filter(el -> el instanceof DelegateShimModule.TypeVarField)
-                                        .filter(el -> el.getType().asClassOrInterfaceType()
-                                                .getTypeArguments().get().get(0).toString()
-                                                .equals(type.asClassOrInterfaceType().getNameAsString()))
-                                        .toList();
-                                if (argTypes.isEmpty()) {
-                                    code.addStatement("$T __arg_$L = $T.unknown()",
-                                            tn,
-                                            tp_index,
-                                            TypeArg.class);
-                                } else {
-                                    code.addStatement("$T __arg_$L = $L", tn, tp_index,
-                                            argTypes.get(0).getName());
-                                }
-                            } else {
-                                code.addStatement("$T __arg_$L = $T.unknown()",
-                                        tn,
-                                        tp_index,
-                                        TypeArg.class);
-                            }
-                        }
+                        code.addStatement("$T __arg_$L = $L", tn, tp_index,
+                                TypeArgHelper.typeArgFor(shim, getOriginalMethod(),
+                                        listOfOriginalTypeParameters.get(tp_index)));
                         localTypeVars.add("__arg_" + tp_index);
                         tp_index++;
                     }
@@ -275,29 +174,16 @@ public class PlainMethodShimModule implements ShimModule {
                                 String.join(", ", localTypeVars));
                     }
                 } else {
-                    if (originalReturnType.isReferenceType()
-                            && !originalReturnType.asReferenceType().typeParametersMap().isEmpty()) {
-                        if (getOriginalMethod().isReturnTypeNullable()) {
-                            code.addStatement("return (_res == null) ? null : $T.newInstance(($T)_res)",
-                                    JavaType.of(shim.getVertxGen(originalReturnType).getShimClassName()).toTypeName(),
-                                    JavaType.of(originalReturnType.asReferenceType().getQualifiedName()).toTypeName());
-                        } else {
-                            code.addStatement("return $T.newInstance(($T)_res)",
-                                    JavaType.of(shim.getVertxGen(originalReturnType).getShimClassName()).toTypeName(),
-                                    JavaType.of(originalReturnType.asReferenceType().getQualifiedName()).toTypeName());
-                        }
+                    if (getOriginalMethod().isReturnTypeNullable()) {
+                        code.addStatement("return (_res == null) ? null : new $T(_res)",
+                                shim.getVertxGen(originalReturnType).concrete() ? Shim.getTypeNameFromType(getReturnType())
+                                        : JavaType.of(shim.getVertxGen(originalReturnType).getShimCompanionName())
+                                                .toTypeName());
                     } else {
-                        if (getOriginalMethod().isReturnTypeNullable()) {
-                            code.addStatement("return (_res == null) ? null : new $T(_res)",
-                                    shim.getVertxGen(originalReturnType).concrete() ? Shim.getTypeNameFromType(getReturnType())
-                                            : JavaType.of(shim.getVertxGen(originalReturnType).getShimCompanionName())
-                                                    .toTypeName());
-                        } else {
-                            code.addStatement("return new $T(_res)",
-                                    shim.getVertxGen(originalReturnType).concrete() ? Shim.getTypeNameFromType(getReturnType())
-                                            : JavaType.of(shim.getVertxGen(originalReturnType).getShimCompanionName())
-                                                    .toTypeName());
-                        }
+                        code.addStatement("return new $T(_res)",
+                                shim.getVertxGen(originalReturnType).concrete() ? Shim.getTypeNameFromType(getReturnType())
+                                        : JavaType.of(shim.getVertxGen(originalReturnType).getShimCompanionName())
+                                                .toTypeName());
                     }
                 }
             }
@@ -340,7 +226,7 @@ public class PlainMethodShimModule implements ShimModule {
             addGeneratedBy(code);
             // For each parameter, we need to convert it to the bare shimType if needed.
             for (var parameter : getParameters()) {
-                code.add(parameter.toBareVariableDeclaration("_" + parameter.name(), shim));
+                code.add(parameter.toBareVariableDeclaration("_" + parameter.name(), shim, getOriginalMethod()));
             }
 
             // List<S> invoke() {
@@ -409,7 +295,7 @@ public class PlainMethodShimModule implements ShimModule {
             addGeneratedBy(code);
             // For each parameter, we need to convert it to the bare shimType if needed.
             for (var parameter : getParameters()) {
-                code.add(parameter.toBareVariableDeclaration("_" + parameter.name(), shim));
+                code.add(parameter.toBareVariableDeclaration("_" + parameter.name(), shim, getOriginalMethod()));
             }
 
             // Map<T, S> invoke() {
@@ -492,38 +378,35 @@ public class PlainMethodShimModule implements ShimModule {
             }
             // For each parameter, we need to convert it to the bare shimType if needed.
             for (var parameter : getParameters()) {
-                code.add(parameter.toBareVariableDeclaration("_" + parameter.name(), shim));
+                code.add(parameter.toBareVariableDeclaration("_" + parameter.name(), shim, getOriginalMethod()));
             }
 
             // We just delegate:
             // return getDelegate().method(_param1, _param2);
             // Unless it's void.
             // In the case of static, we need to use the class name instead of `getDelegate()`.
-            var originalMethodReturnTypeName = JavaType
-                    .of(ResolvedTypeDescriber.describeResolvedType(getOriginalMethod().getReturnedType())).toTypeName();
             // if the method returns a type R and has an available typevar field, we must wrap the result into this type
-            if (TypeUtils.isGenericTypeParameter(originalMethodReturnTypeName.toString()) &&
-                    shim.getFields().stream().anyMatch(el -> el instanceof DelegateShimModule.TypeVarField)) {
-                if (isStatic()) {
-                    code.addStatement("return ($T)$L.wrap($T.$L($L))", this.getReturnType().toString(),
-                            shim.getFields().stream().filter(el -> el instanceof DelegateShimModule.TypeVarField)
-                                    .toList().get(0).getName(),
-                            ClassName.bestGuess(shim.getSource().getFullyQualifiedName()),
+            ResolvedType originalReturnType = getOriginalMethod().getReturnedType();
+            Optional<String> typeArgField = TypeArgHelper.typeArgField(shim, getOriginalMethod(), originalReturnType);
+            if (typeArgField.isPresent()) {
+                if (isFluent()) {
+                    code.addStatement("getDelegate().$L($L)", getName(),
+                            String.join(", ", getParameters().stream().map(p -> "_" + p.name()).toList()));
+                    code.addStatement("return this");
+                } else {
+                    code.addStatement("return ($L)$L.wrap(getDelegate().$L($L))", (this.getReturnType().toString()),
+                            typeArgField.get(),
                             getName(),
                             String.join(", ", getParameters().stream().map(p -> "_" + p.name()).toList()));
-                } else {
-                    if (isFluent()) {
-                        code.addStatement("getDelegate().$L($L)", getName(),
-                                String.join(", ", getParameters().stream().map(p -> "_" + p.name()).toList()));
-                        code.addStatement("return this");
-                    } else {
-                        code.addStatement("return ($L)$L.wrap(getDelegate().$L($L))", (this.getReturnType().toString()),
-                                shim.getFields().stream().filter(el -> el instanceof DelegateShimModule.TypeVarField)
-                                        .toList().get(0).getName(),
-                                getName(),
-                                String.join(", ", getParameters().stream().map(p -> "_" + p.name()).toList()));
-                    }
                 }
+            } else if (!isStatic() && TypeUtils.isStream(originalReturnType)
+                    && TypeArgHelper.needsConversion(shim, getOriginalMethod(),
+                            TypeUtils.getFirstParameterizedType(originalReturnType))) {
+                // A stream of shims or of type variables of the class, we must wrap each item
+                code.addStatement("return getDelegate().$L($L).map($L::wrap)", getName(),
+                        String.join(", ", getParameters().stream().map(p -> "_" + p.name()).toList()),
+                        TypeArgHelper.typeArgFor(shim, getOriginalMethod(),
+                                TypeUtils.getFirstParameterizedType(originalReturnType)));
             } else {
                 if (isVoid) {
                     if (isStatic()) {
@@ -585,7 +468,7 @@ public class PlainMethodShimModule implements ShimModule {
             addGeneratedBy(code);
             // For each parameter, we need to convert it to the bare shimType if needed.
             for (var parameter : getParameters()) {
-                code.add(parameter.toBareVariableDeclaration("_" + parameter.name(), shim));
+                code.add(parameter.toBareVariableDeclaration("_" + parameter.name(), shim, getOriginalMethod()));
             }
 
             String args = String.join(", ", getParameters().stream().map(p -> "_" + p.name()).toList());

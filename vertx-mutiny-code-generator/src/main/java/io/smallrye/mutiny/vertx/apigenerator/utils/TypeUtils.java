@@ -4,6 +4,7 @@ import java.util.*;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.type.ClassOrInterfaceType;
@@ -171,6 +172,13 @@ public interface TypeUtils {
             return false;
         }
         return type.asReferenceType().getQualifiedName().equals(Set.class.getName());
+    }
+
+    static boolean isStream(ResolvedType type) {
+        if (!type.isReferenceType()) {
+            return false;
+        }
+        return type.asReferenceType().getQualifiedName().equals(Stream.class.getName());
     }
 
     static boolean isMap(ResolvedType type) {

@@ -1,6 +1,7 @@
 package io.vertx.mutiny.test;
 
 import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
@@ -8,6 +9,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -45,6 +47,21 @@ public class EventbusTest {
         EventBus bus = vertx.eventBus();
         bus.consumer("address", message -> message.reply("world")).completionAndAwait();
         bus.request("address", "hello").await().atMost(Duration.of(10, ChronoUnit.SECONDS));
+    }
+
+    @Test
+    public void testHandlerReadsBody() throws Exception {
+        CompletableFuture<Object> body = new CompletableFuture<>();
+        EventBus bus = vertx.eventBus();
+        bus.<String> consumer("address", message -> {
+            try {
+                body.complete(message.body());
+            } catch (Throwable failure) {
+                body.completeExceptionally(failure);
+            }
+        }).completionAndAwait();
+        bus.send("address", "hello");
+        assertEquals("hello", body.get(10, TimeUnit.SECONDS));
     }
 
     @Test

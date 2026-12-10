@@ -2,6 +2,7 @@ package io.smallrye.mutiny.vertx.apigenerator.shims;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -26,6 +27,7 @@ import io.smallrye.mutiny.vertx.apigenerator.types.JavaType;
 import io.smallrye.mutiny.vertx.apigenerator.types.ResolvedTypeDescriber;
 import io.smallrye.mutiny.vertx.apigenerator.types.TypeDescriber;
 import io.smallrye.mutiny.vertx.apigenerator.utils.JavadocHelper;
+import io.smallrye.mutiny.vertx.apigenerator.utils.TypeArgHelper;
 import io.smallrye.mutiny.vertx.apigenerator.utils.TypeUtils;
 
 /**
@@ -203,7 +205,7 @@ public class UniMethodShimModule implements ShimModule {
             addGeneratedBy(code);
             // For each parameter, we need to convert it to the bare shimType if needed.
             for (var parameter : getParameters()) {
-                code.add(parameter.toBareVariableDeclaration("_" + parameter.name(), shim));
+                code.add(parameter.toBareVariableDeclaration("_" + parameter.name(), shim, getOriginalMethod()));
             }
 
             // Delegate, Create Uni and transform the item:
@@ -230,14 +232,18 @@ public class UniMethodShimModule implements ShimModule {
             if (typeArguments.stream().anyMatch(type -> shim.getSource().getGenerator().getCollectionResult()
                     .isVertxGen(
                             originalReturnType.typeParametersMap().getTypes().get(0).asReferenceType().getQualifiedName()))) {
-                code.addStatement(
-                        "return $T.fromFuture(_res).map(el -> " +
-                                "$L.newInstance(($L)el))",
-                        AsyncResultUni.class,
-                        (shim.getVertxGen(itemType).concrete() ? shimStaticClass
-                                : shimItemType.asClassOrInterfaceType().getNameWithScope()),
-                        (shim.getVertxGen(itemType).concrete() ? itemType.asReferenceType().getQualifiedName()
-                                : shim.getVertxGen(itemType).fullyQualifiedName()));
+                var itemShimClass = shim.getVertxGen(itemType).concrete() ? shimStaticClass
+                        : shimItemType.asClassOrInterfaceType().getNameWithScope();
+                var itemBareClass = shim.getVertxGen(itemType).concrete() ? itemType.asReferenceType().getQualifiedName()
+                        : shim.getVertxGen(itemType).fullyQualifiedName();
+                if (TypeUtils.isParameterizedType(itemType)) {
+                    code.addStatement("return $T.fromFuture(_res).map(el -> $L.newInstance(($L)el, $L))",
+                            AsyncResultUni.class, itemShimClass, itemBareClass,
+                            TypeArgHelper.typeArgsOf(shim, getOriginalMethod(), itemType));
+                } else {
+                    code.addStatement("return $T.fromFuture(_res).map(el -> $L.newInstance(($L)el))",
+                            AsyncResultUni.class, itemShimClass, itemBareClass);
+                }
             } else {
                 code.addStatement(
                         "return $T.fromFuture(_res).map($T::new)",
@@ -306,7 +312,7 @@ public class UniMethodShimModule implements ShimModule {
             addGeneratedBy(code);
             // For each parameter, we need to convert it to the bare shimType if needed.
             for (var parameter : getParameters()) {
-                code.add(parameter.toBareVariableDeclaration("_" + parameter.name(), shim));
+                code.add(parameter.toBareVariableDeclaration("_" + parameter.name(), shim, getOriginalMethod()));
             }
 
             // Uni<List<S>> method(...) { // Or Set instead of List
@@ -394,7 +400,7 @@ public class UniMethodShimModule implements ShimModule {
             addGeneratedBy(code);
             // For each parameter, we need to convert it to the bare shimType if needed.
             for (var parameter : getParameters()) {
-                code.add(parameter.toBareVariableDeclaration("_" + parameter.name(), shim));
+                code.add(parameter.toBareVariableDeclaration("_" + parameter.name(), shim, getOriginalMethod()));
             }
 
             // Uni<Map<K, S>> method(...) {
@@ -483,7 +489,7 @@ public class UniMethodShimModule implements ShimModule {
             addGeneratedBy(code);
             // For each parameter, we need to convert it to the bare shimType if needed.
             for (var parameter : getParameters()) {
-                code.add(parameter.toBareVariableDeclaration("_" + parameter.name(), shim));
+                code.add(parameter.toBareVariableDeclaration("_" + parameter.name(), shim, getOriginalMethod()));
             }
 
             // We just delegate:
@@ -501,28 +507,18 @@ public class UniMethodShimModule implements ShimModule {
                         String.join(", ", getParameters().stream().map(p -> "_" + p.name()).toList()));
             }
 
-            ShimField typeCast = null;
             var typeArguments = getReturnType().asClassOrInterfaceType()
                     .getTypeArguments().orElse(new NodeList<>());
-            if (!typeArguments.isEmpty()) {
-                if (typeArguments.size() > 1) {
-                    throw new RuntimeException("Return types with double casts is not supported yet");
-                }
-                var typeName = typeArguments.getFirst().get();
-                var typeCastList = shim.getFields().stream()
-                        .filter(field -> field instanceof DelegateShimModule.TypeVarField)
-                        .filter(field -> field.getType().asClassOrInterfaceType().getTypeArguments().isPresent())
-                        .filter(field -> field.getType().asClassOrInterfaceType().getTypeArguments().get().stream()
-                                .anyMatch(type -> type.asString().equals(typeName.asString())))
-                        .toList();
-                if (!typeCastList.isEmpty()) {
-                    typeCast = typeCastList.get(0);
-                }
+            if (typeArguments.size() > 1) {
+                throw new RuntimeException("Return types with double casts is not supported yet");
             }
-            if (typeCast != null) {
+            Optional<String> typeArgField = typeArguments.isEmpty() ? Optional.empty()
+                    : TypeArgHelper.typeArgField(shim, getOriginalMethod(),
+                            TypeUtils.getFirstParameterizedType(getOriginalMethod().getReturnedType()));
+            if (typeArgField.isPresent()) {
                 code.addStatement(
                         "return $T.fromFuture(_res).map($L::wrap)",
-                        AsyncResultUni.class, typeCast.getName());
+                        AsyncResultUni.class, typeArgField.get());
             } else {
                 code.addStatement(
                         "return $T.fromFuture(_res)",
