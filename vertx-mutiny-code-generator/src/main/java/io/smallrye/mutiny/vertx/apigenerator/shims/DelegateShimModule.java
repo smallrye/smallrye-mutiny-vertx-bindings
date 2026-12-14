@@ -137,7 +137,11 @@ public class DelegateShimModule implements ShimModule {
     public static class TypeVarField extends BaseShimField {
 
         public TypeVarField(ShimModule module, int index, Type type) {
-            super(module, "__typeArg_" + index, type, false, true, false);
+            super(module, nameOf(index), type, false, true, false);
+        }
+
+        public static String nameOf(int index) {
+            return "__typeArg_" + index;
         }
     }
 
