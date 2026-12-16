@@ -52,8 +52,10 @@ public class EventbusTest {
         CountDownLatch latch = new CountDownLatch(1);
         EventBus bus = vertx.eventBus();
         bus
-                .consumer("address",
-                        message -> message.replyAndRequest("world").subscribe().with(m -> latch.countDown()))
+                .<String> consumer("address",
+                        // body() fails if the handler gets a Message with the wrong TypeArg (#1396)
+                        message -> message.replyAndRequest(message.body() + " world").subscribe()
+                                .with(m -> latch.countDown()))
                 .completionAndAwait();
         bus.request("address", "hello")
                 .subscribe().with(m -> m.reply("done"), t -> {
