@@ -62,7 +62,7 @@
     <properties>
         <sonar.coverage.jacoco.xmlReportPaths>target/site/jacoco/jacoco.xml</sonar.coverage.jacoco.xmlReportPaths>
 
-        <vertx.version>4.5.37</vertx.version>
+        <vertx.version>4.5.38</vertx.version>
         <mutiny.version>3.3.2</mutiny.version>
         <jackson.version>2.20.2</jackson.version>
         <reactive-streams.version>1.0.4</reactive-streams.version>
@@ -70,7 +70,7 @@
         <rxjava3.version>3.1.12</rxjava3.version>
         <rxjava2.version>2.2.21</rxjava2.version>
         <rxjava1.version>1.3.8</rxjava1.version>
-        <reactor-core.version>3.9.0</reactor-core.version>
+        <reactor-core.version>3.9.1</reactor-core.version>
 
         <testcontainers.version>1.21.4</testcontainers.version>
 
